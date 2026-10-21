@@ -1126,22 +1126,17 @@ inline auto regularized_wedge_area(Scalar r, Scalar z, Scalar alpha) -> Scalar {
 
   const auto sin_alpha = std::sin(alpha);
   const auto cos_alpha = std::cos(alpha);
-  const auto factor = Scalar{1} / std::sqrt(std::abs(r * r - z * z));
+  // atan2() instead of acos(), with root^2 = r^2 * sin(alpha)^2 - z^2
+  const auto root_sq = ((r * sin_alpha) - z) * ((r * sin_alpha) + z);
 
-  // clamp slight deviations of the argument to acos() to valid range
-  const auto arg0 =
-      clamp(r * cos_alpha * factor, Scalar{-1}, Scalar{1}, tiny_epsilon);
+  overlap_assert(root_sq >= -tiny_epsilon * (r * r),
+                 "inconsistent arguments for regularized_wedge_area()");
 
-  const auto arg1 = clamp((z * cos_alpha * factor) / sin_alpha, Scalar{-1},
-                          Scalar{1}, tiny_epsilon);
+  const auto root = std::sqrt(std::max(root_sq, Scalar{0}));
 
-  overlap_assert(Scalar{-1} <= arg0 && arg0 <= Scalar{1},
-                 "invalid value for arg0 in regularized_wedge_area()");
-
-  overlap_assert(Scalar{-1} <= arg1 && arg1 <= Scalar{1},
-                 "invalid value for arg1 in regularized_wedge_area()");
-
-  return Scalar{2} * r * (r * std::acos(arg0) - z * std::acos(arg1));
+  return Scalar{2} * r *
+         ((r * std::atan2(root, r * cos_alpha)) -
+          (z * std::atan2(root, z * cos_alpha)));
 }
 
 // calculate the volume of the spherical wedge or the area of the spherical
@@ -1325,8 +1320,31 @@ struct EntityIntersections {
   std::bitset<num_faces<Element>()> faces;
 };
 
+// an origin within the tolerance of the surface yields an exact root at zero
+inline auto unit_sphere_line_intersection(const Vector& origin,
+                                          const Vector& direction,
+                                          const Scalar tolerance)
+    -> std::optional<std::array<Scalar, 2>> {
+  const auto length_sq = direction.squaredNorm();
+  if (length_sq > Scalar{0} &&
+      std::abs(origin.squaredNorm() - Scalar{1}) <= tolerance) {
+    const auto param = Scalar{-2} * direction.dot(origin) / length_sq;
+
+    return std::array{std::min(Scalar{0}, param), std::max(Scalar{0}, param)};
+  }
+
+  const auto [first, second] =
+      line_sphere_intersection(origin, direction, Sphere{});
+  if (!first.has_value() || !second.has_value()) {
+    return std::nullopt;
+  }
+
+  return std::array{*first, *second};
+}
+
 template<typename Element>
-auto unit_sphere_intersections(const Element& element)
+auto unit_sphere_intersections(const Element& element,
+                               const Scalar vertex_tolerance = tiny_epsilon)
     -> std::tuple<EntityIntersections<Element>, EdgeIntersections<Element>> {
   const auto unit_sphere = Sphere{};
 
@@ -1336,32 +1354,40 @@ auto unit_sphere_intersections(const Element& element)
   auto edge_intersections = EdgeIntersections<Element>{};
 
   for (auto edge_idx = 0u; edge_idx < num_edges<Element>(); ++edge_idx) {
-    const auto base = element.vertices[Element::edge_mapping[edge_idx][0][0]];
-    const auto direction =
-        (element.vertices[Element::edge_mapping[edge_idx][0][1]] - base).eval();
+    const auto& v0 = element.vertices[Element::edge_mapping[edge_idx][0][0]];
+    const auto& v1 = element.vertices[Element::edge_mapping[edge_idx][0][1]];
+    const auto direction = (v1 - v0).eval();
 
-    const auto&& intersections =
-        line_sphere_intersection(base, direction, unit_sphere);
+    // relative to both vertices to avoid cancellation near the second one
+    const auto params0 =
+        unit_sphere_line_intersection(v0, direction, vertex_tolerance);
+    const auto params1 =
+        unit_sphere_line_intersection(v1, direction, vertex_tolerance);
+
+    if (!params0.has_value() || !params1.has_value()) {
+      continue;
+    }
+
+    const auto [lower0, upper0] = *params0;
+    const auto [lower1, upper1] = *params1;
 
     // no intersection between the edge and the sphere, where touching
     // (tangential) contacts are ignored
-    if (!intersections[1].has_value() || *intersections[0] >= Scalar{1} ||
-        *intersections[1] <= Scalar{0}) {
+    if (lower1 >= Scalar{0} || upper0 <= Scalar{0}) {
       continue;
     }
 
     entity_intersections.vertices[Element::edge_mapping[edge_idx][0][0]] =
         entity_intersections.vertices[Element::edge_mapping[edge_idx][0][0]] ||
-        *intersections[0] < Scalar{0};
+        lower0 < Scalar{0};
 
     entity_intersections.vertices[Element::edge_mapping[edge_idx][0][1]] =
         entity_intersections.vertices[Element::edge_mapping[edge_idx][0][1]] ||
-        *intersections[1] > Scalar{1};
+        upper1 > Scalar{0};
 
     // note: the intersection points are relative to the vertices
     edge_intersections[edge_idx] =
-        std::array<Vector, 2>{*intersections[0] * direction,
-                              (*intersections[1] - Scalar{1}) * direction};
+        std::array<Vector, 2>{lower0 * direction, upper1 * direction};
 
     entity_intersections.edges[edge_idx] = true;
 
@@ -1554,6 +1580,23 @@ inline auto normalize_element(const Sphere& sphere, const Element& element)
   return transformed_element;
 }
 
+// tolerance for snapping vertices onto the unit sphere, from the rounding
+// error of (v - c) / r for the original v, c and r
+template<typename Element>
+auto normalization_tolerance(const Sphere& sphere, const Element& element)
+    -> Scalar {
+  static constexpr auto factor =
+      Scalar{64} * std::numeric_limits<Scalar>::epsilon();
+
+  auto max_norm = Scalar{0};
+  for (const auto& vertex : element.vertices) {
+    max_norm = std::max(max_norm, vertex.norm());
+  }
+
+  return factor *
+         std::max(Scalar{1}, (max_norm + sphere.center.norm()) / sphere.radius);
+}
+
 }  // namespace detail
 
 // expose types required for public API
@@ -1588,7 +1631,8 @@ auto overlap_volume(const Sphere& sphere, const Element& element) -> Scalar {
   auto transformed_element = normalize_element(sphere, element);
 
   const auto&& [entity_intersections, edge_intersections] =
-      unit_sphere_intersections(transformed_element);
+      unit_sphere_intersections(transformed_element,
+                                normalization_tolerance(sphere, element));
 
   // trivial case: the center of the sphere overlaps the element, but the sphere
   // does not intersect any of the faces of the element, meaning the sphere is
@@ -1729,7 +1773,8 @@ auto overlap_area(const Sphere& sphere, const Element& element)
   auto transformed_element = normalize_element(sphere, element);
 
   const auto&& [entity_intersections, edge_intersections] =
-      unit_sphere_intersections(transformed_element);
+      unit_sphere_intersections(transformed_element,
+                                normalization_tolerance(sphere, element));
 
   // trivial case: the center of the sphere overlaps the element, but the sphere
   // does not intersect any of the faces of the element, meaning the sphere is
@@ -1786,6 +1831,16 @@ auto overlap_area(const Sphere& sphere, const Element& element)
     return sector_area - triangle_area;
   };
 
+  // area of the disk beyond a line at signed distance dist from its center
+  const auto disk_area_beyond_line = [](const Scalar radius_sq,
+                                        const Scalar dist) -> Scalar {
+    const auto radius = std::sqrt(radius_sq);
+    const auto half_chord =
+        std::sqrt(std::max(Scalar{0}, (radius - dist) * (radius + dist)));
+
+    return (radius_sq * std::atan2(half_chord, dist)) - (dist * half_chord);
+  };
+
   // cache the squared radius of the disk formed by the intersection between the
   // planes defined by each face and the sphere
   auto intersection_radius_sq = std::array<Scalar, num_faces<Element>()>{};
@@ -1811,16 +1866,13 @@ auto overlap_area(const Sphere& sphere, const Element& element)
     overlap_assert(edge_intersections[edge_idx].has_value(),
                    "inconsistent intersection detection for edge");
 
-    // the chord length is given by the distance of the intersection points of
-    // the sphere and the edge
-    const auto chord =
-        ((transformed_element.vertices[Element::edge_mapping[edge_idx][0][0]] +
-          (*edge_intersections[edge_idx])[0]) -
-         (transformed_element.vertices[Element::edge_mapping[edge_idx][0][1]] +
-          (*edge_intersections[edge_idx])[1]))
+    const auto& edge_start =
+        transformed_element.vertices[Element::edge_mapping[edge_idx][0][0]];
+    const auto edge_direction =
+        (transformed_element.vertices[Element::edge_mapping[edge_idx][0][1]] -
+         edge_start)
+            .normalized()
             .eval();
-
-    const auto chord_length = chord.stableNorm();
 
     // each edge belongs to two faces, indexed via
     // Element::edge_mapping[n][1][{0,1}]
@@ -1834,37 +1886,20 @@ auto overlap_area(const Sphere& sphere, const Element& element)
       intersection_radius_sq[face_idx] =
           cap_height * (unit_sphere.radius + apothem);
 
-      // the part of the base of the spherical cap cut off by the edge
-      auto segment_area =
-          circular_segment_area(intersection_radius_sq[face_idx], chord_length);
-
-      const auto chord_center =
-          (Scalar{0.5} *
-           ((transformed_element
-                 .vertices[Element::edge_mapping[edge_idx][0][0]] +
-             (*edge_intersections[edge_idx])[0]) +
-            (transformed_element
-                 .vertices[Element::edge_mapping[edge_idx][0][1]] +
-             (*edge_intersections[edge_idx])[1])))
-              .eval();
-
       // projection of the center of the sphere onto the face
       const auto proj =
           (unit_sphere.center -
            face.normal.dot(unit_sphere.center - face.center) * face.normal)
               .eval();
 
-      // if the projected sphere center and the face center fall on opposite
-      // sides of the edge, the area has to be inverted
-      const auto invert_segment_area =
-          chord.cross(proj - chord_center)
-              .dot(chord.cross(face.center - chord_center)) < Scalar{0};
-
-      if (invert_segment_area) {
-        segment_area = intersection_radius_sq[face_idx] * pi - segment_area;
+      // normal of the edge within the face, pointing into the face
+      auto edge_normal = face.normal.cross(edge_direction).eval();
+      if (edge_normal.dot(face.center - edge_start) < Scalar{0}) {
+        edge_normal = -edge_normal;
       }
 
-      result[face_idx + 1] -= segment_area;
+      result[face_idx + 1] -= disk_area_beyond_line(
+          intersection_radius_sq[face_idx], edge_normal.dot(proj - edge_start));
     }
   }
 
@@ -1987,10 +2022,11 @@ auto overlap_area(const Sphere& sphere, const Element& element)
 
   // surfaces of the mesh element within the sphere
   for (auto face_idx = 0u; face_idx < num_faces<Element>(); ++face_idx) {
-    result[face_idx + 1] =
+    result[face_idx + 1] = std::min(
         (scaling * scaling) *
-        detail::clamp(result[face_idx + 1], Scalar{0},
-                      transformed_element.faces[face_idx].area, face_limit);
+            detail::clamp(result[face_idx + 1], Scalar{0},
+                          transformed_element.faces[face_idx].area, face_limit),
+        element.faces[face_idx].area);
   }
 
   result.back() =
