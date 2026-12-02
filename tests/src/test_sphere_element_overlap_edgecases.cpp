@@ -35,7 +35,13 @@ TEST_SUITE("SphereElementOverlap") {
          4.706537474211725},
 
         {{15.461110118225834, -8.575216180676412, 14.487981174363448},
-         21.97121086612232}};
+         21.97121086612232},
+
+        // vertices on or close to the surface of the sphere
+        {{0, -1, 0}, 1.4142135623730951},
+        {{0, -1, -1}, 2.2360680020965376},
+        {{-1, -1, 0}, 2.236067979735858},
+        {{-1, -1, 0}, 2.2360680020965376}};
 
     const auto epsilon = std::sqrt(std::numeric_limits<Scalar>::epsilon());
     for (const Sphere& sphere : spheres) {

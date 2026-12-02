@@ -46,11 +46,35 @@ TEST_SUITE("SphereElementOverlapArea") {
          4.706537474211725},
 
         {{7.730555059112917, -4.2876080903382061, 7.2439905871817235},
-         10.98560543306116}};
+         10.98560543306116},
+
+        // vertices on or close to the surface of the sphere
+        {{0, -1, 0}, 1.4142135623730951},
+        {{0, -1, -1}, 2.2360680020965376},
+        {{-1, -1, 0}, 2.236067979735858},
+        {{-1, -1, 0}, 2.2360680020965376}};
 
     for (const Sphere& sphere : spheres) {
       INFO("sphere.center: ", sphere.center.transpose());
       validate_overlap_area(sphere, unit_hexahedron(), epsilon * sphere.volume);
     }
+  }
+
+  TEST_CASE("VertexOnSurface") {
+    using namespace overlap;
+
+    const auto hex = unit_hexahedron();
+    const auto sphere = Sphere{{0, 0, -1}, 1.4142135623731094};
+    const auto half_disk =
+        Scalar{0.5} * detail::pi * (sphere.radius * sphere.radius - Scalar{1});
+
+    const auto areas = overlap_area(sphere, hex);
+    CHECK(areas[1] == Approx(hex.faces[0].area).epsilon(1e-12));
+    for (auto face_idx = 1U; face_idx < 5U; ++face_idx) {
+      CHECK(areas[face_idx + 1] == Approx(half_disk).epsilon(1e-12));
+    }
+    CHECK(areas[6] == Approx(0).scale(hex.faces[5].area).epsilon(1e-12));
+    CHECK(areas.back() ==
+          Approx(hex.faces[0].area + 4 * half_disk).epsilon(1e-12));
   }
 }
