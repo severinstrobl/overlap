@@ -1358,18 +1358,29 @@ auto unit_sphere_intersections(const Element& element,
     const auto& v1 = element.vertices[Element::edge_mapping[edge_idx][0][1]];
     const auto direction = (v1 - v0).eval();
 
-    // relative to both vertices to avoid cancellation near the second one
-    const auto params0 =
-        unit_sphere_line_intersection(v0, direction, vertex_tolerance);
-    const auto params1 =
-        unit_sphere_line_intersection(v1, direction, vertex_tolerance);
-
-    if (!params0.has_value() || !params1.has_value()) {
+    // solve at the vertex closer to the center, as the rounding error of the
+    // discriminant grows with the squared norm of the vertex
+    const auto is_v0_closer = v0.squaredNorm() <= v1.squaredNorm();
+    const auto params = unit_sphere_line_intersection(
+        is_v0_closer ? v0 : v1, direction, vertex_tolerance);
+    if (!params.has_value()) {
       continue;
     }
 
-    const auto [lower0, upper0] = *params0;
-    const auto [lower1, upper1] = *params1;
+    // Shift the roots to the other vertex. As the midpoint of the roots lies on
+    // the side of the closer vertex, the root towards the other vertex is the
+    // nearer one. Shifting it by one cancels for a vertex close to the surface,
+    // so it follows from the product of the roots, offset / |direction|^2.
+    const auto [lower, upper] = *params;
+    const auto far = is_v0_closer ? lower - Scalar{1} : upper + Scalar{1};
+    const auto offset = (is_v0_closer ? v1 : v0).squaredNorm() - Scalar{1};
+    const auto near = std::abs(offset) <= vertex_tolerance
+                          ? Scalar{0}
+                          : offset / (direction.squaredNorm() * far);
+
+    const auto [lower0, upper0, lower1, upper1] =
+        is_v0_closer ? std::array{lower, upper, far, near}
+                     : std::array{near, far, lower, upper};
 
     // no intersection between the edge and the sphere, where touching
     // (tangential) contacts are ignored

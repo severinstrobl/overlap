@@ -279,4 +279,35 @@ TEST_SUITE("SphereTetOverlap") {
 
     validate_tet_decomposition(sphere, tet, 1e-10);
   }
+
+  // the overlap is an octant of the sphere centered on the first vertex
+  TEST_CASE("LongEdgeCenterOnVertex") {
+    const auto sphere = Sphere{};
+    const auto tets = std::array<Tetrahedron, 4>{{
+        {{{{0, 0, 0}, {134217728, 0, 0}, {0, 2, 0}, {0, 0, 2}}}},
+        {{{{134217728, 0, 0}, {0, 0, 0}, {0, 0, 2}, {0, 2, 0}}}},
+        {{{{0, 0, 0},
+           {32929.277996907105, -76834.98199278324, 54882.12999484518},
+           {1.8382900600361158, 0.7878385971583354, 0.0},
+           {-0.4323826030420022, 1.0088927404313386, 1.6718793984290754}}}},
+        {{{{32929.277996907105, -76834.98199278324, 54882.12999484518},
+           {0, 0, 0},
+           {-0.4323826030420022, 1.0088927404313386, 1.6718793984290754},
+           {1.8382900600361158, 0.7878385971583354, 0.0}}}},
+    }};
+
+    for (const auto& tet : tets) {
+      INFO("tet.vertices[0]: ", tet.vertices[0].transpose());
+      INFO("tet.vertices[1]: ", tet.vertices[1].transpose());
+
+      auto volume = Scalar{0};
+      auto areas = std::array<Scalar, 6>{};
+      REQUIRE_NOTHROW(volume = overlap_volume(sphere, tet));
+      REQUIRE_NOTHROW(areas = overlap_area(sphere, tet));
+
+      CHECK(volume == Approx(sphere.volume / 8).epsilon(1e-6));
+      CHECK(areas[0] == Approx(sphere.surface_area() / 8).epsilon(1e-6));
+      CHECK(areas.back() == Approx(0.75 * detail::pi).epsilon(1e-6));
+    }
+  }
 }
