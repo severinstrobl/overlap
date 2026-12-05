@@ -1989,9 +1989,17 @@ auto overlap_area(const Sphere& sphere, const Element& element)
 
       const auto& face = transformed_element.faces[face_idx];
       const auto proj = (-face.normal.dot(-face.center) * face.normal).eval();
+
+      // the vector from the chord center to the disk center is orthogonal to
+      // the chord, so both intersection points give the same dot product with
+      // it, with the smaller rounding error for the point closer to the vertex
+      const auto& [point0, point1] = intersection_points;
+      const auto& reference_point =
+          point0.squaredNorm() < point1.squaredNorm() ? point0 : point1;
       const auto invert_segment_area =
-          chord_center.dot((proj - transformed_element.vertices[vertex_idx]) -
-                           chord_center) > Scalar{0};
+          reference_point.dot(
+              (proj - transformed_element.vertices[vertex_idx]) -
+              chord_center) > Scalar{0};
 
       if (invert_segment_area) {
         segment_area = intersection_radius_sq[face_idx] * pi - segment_area;
