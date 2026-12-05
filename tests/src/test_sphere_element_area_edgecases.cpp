@@ -77,4 +77,29 @@ TEST_SUITE("SphereElementOverlapArea") {
     CHECK(areas.back() ==
           Approx(hex.faces[0].area + 4 * half_disk).epsilon(1e-12));
   }
+
+  // the plane of a face with a snapped edge is just outside of the sphere
+  TEST_CASE("VertexOnSurfaceFaceOutside") {
+    using namespace overlap;
+
+    const auto sphere = Sphere{};
+    const auto tet = Tetrahedron{{{
+        {-1e-8, 1.000000000000002, 0},
+        {1e-8, 1.000000000000002, 0},
+        {0, 1.000000000000002, 1},
+        {0, 0, 0},
+    }}};
+
+#ifdef OVERLAP_HAVE_FEENABLEEXCEPT
+    std::feclearexcept(FE_ALL_EXCEPT);
+#endif
+    const auto areas = overlap_area(sphere, tet);
+#ifdef OVERLAP_HAVE_FEENABLEEXCEPT
+    CHECK(std::fetestexcept(FE_INVALID) == 0);
+#endif
+
+    CHECK(areas[1] == Approx(0).scale(sphere.surface_area()).epsilon(1e-12));
+    CHECK(areas[3] == Approx(detail::pi / 8).epsilon(1e-7));
+    CHECK(areas[4] == Approx(detail::pi / 8).epsilon(1e-7));
+  }
 }

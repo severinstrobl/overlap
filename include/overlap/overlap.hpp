@@ -1845,6 +1845,11 @@ auto overlap_area(const Sphere& sphere, const Element& element)
   // area of the disk beyond a line at signed distance dist from its center
   const auto disk_area_beyond_line = [](const Scalar radius_sq,
                                         const Scalar dist) {
+    // the plane of a face with a snapped edge can be outside of the sphere
+    if (radius_sq <= Scalar{0}) {
+      return Scalar{0};
+    }
+
     const auto radius = std::sqrt(radius_sq);
     const auto half_chord =
         std::sqrt(std::max(Scalar{0}, (radius - dist) * (radius + dist)));
