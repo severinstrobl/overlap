@@ -19,7 +19,7 @@ if(NOT TARGET nanobench)
   fetchcontent_declare(
     nanobench
     GIT_REPOSITORY https://github.com/martinus/nanobench.git
-    GIT_TAG b709728dba4df0356d467abfb0ba20781a8031c0 # v4.6.0
+    GIT_TAG d01770493c9a1df6a3cd7134c6e753ae5b228c68 # v4.7.0
     GIT_SHALLOW TRUE
     EXCLUDE_FROM_ALL
   )
