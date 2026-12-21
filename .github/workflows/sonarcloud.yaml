@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           activate-environment: true
 
@@ -27,7 +27,7 @@ jobs:
           uv sync --frozen --no-build --only-group coverage
 
       - name: Install SonarSource build-wrapper
-        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5
+        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0
 
       - name: Run build wrapper
         run: |
@@ -54,7 +54,7 @@ jobs:
             -e ../third_party/ -e ../tests/src
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
